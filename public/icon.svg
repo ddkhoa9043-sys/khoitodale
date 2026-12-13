@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SMARKING">
+  <rect width="512" height="512" rx="112" fill="#18202C" />
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="none" stroke="#FBD449" stroke-opacity="0.22" stroke-width="8" />
+  <rect x="116" y="108" width="280" height="280" rx="64" fill="#FBD449" />
+  <path d="M196 322V174h72c38 0 64 22 64 56 0 34-26 56-64 56h-32v36h-40zm40-70h28c17 0 28-8 28-22s-11-22-28-22h-28v44z" fill="#18202C" />
+  <rect x="172" y="422" width="168" height="16" rx="8" fill="#FBD449" />
+</svg>

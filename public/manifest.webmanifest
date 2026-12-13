@@ -1,0 +1,20 @@
+{
+  "name": "SMARKING — Bãi đỗ xe thông minh",
+  "short_name": "SMARKING",
+  "description": "Đặt trước ô đỗ tầng hầm, theo dõi lượt gửi và thanh toán VietQR một chạm",
+  "start_url": "/mobile",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAFAFB",
+  "theme_color": "#18202C",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

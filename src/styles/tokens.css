@@ -1,0 +1,275 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   SMARKING — 3-Layer Design System Tokens (Mirrored from Figma 00 · Design System)
+   ============================================================================ */
+:root {
+  /* Layer 1: Primitives */
+  --p-white: #ffffff;
+  --p-gray-50: #f5f6f8;
+  --p-gray-100: #eceef2;
+  --p-gray-200: #e5e6eb;
+  --p-gray-400: #9ca3af;
+  --p-gray-500: #6b7280;
+  --p-gray-900: #111827;
+  --p-black: #000000;
+  --p-slate-800: #212936;
+  --p-slate-700: #2c3647;
+  --p-yellow-400: #fbd449;
+  --p-yellow-500: #f0c429;
+  --p-yellow-50: #fef9e7;
+  --p-green-500: #22c55e;
+  --p-green-100: #dcfce7;
+  --p-green-700: #15803d;
+  --p-amber-500: #f59e0b;
+  --p-amber-100: #fef3c7;
+  --p-amber-700: #b45309;
+  --p-red-500: #ef4444;
+  --p-red-100: #fee2e2;
+  --p-red-700: #b91c1c;
+  --p-maint-500: #64748b;
+  --p-maint-100: #f1f5f9;
+  --p-maint-700: #475569;
+
+  /* Layer 2: Semantic */
+  --surface-canvas: var(--p-white);
+  --surface-page: #fafafb;
+  --surface-subtle: var(--p-gray-50);
+  --surface-pressed: var(--p-gray-100);
+  --surface-dark: var(--p-slate-800);
+  --wayfinding-dark: #18202c;
+  --wayfinding-panel: #212936;
+  --wayfinding-line: rgba(255, 255, 255, 0.12);
+  --text-primary: var(--p-gray-900);
+  --text-hero: var(--p-black);
+  --text-secondary: var(--p-gray-500);
+  --text-muted: var(--p-gray-400);
+  --text-inverse: var(--p-white);
+  --border-hairline: var(--p-gray-200);
+  --border-subtle: #e5e7eb;
+  --action-primary: var(--p-yellow-400);
+  --action-primary-pressed: var(--p-yellow-500);
+  --action-primary-tint: var(--p-yellow-50);
+
+  /* Shadows */
+  --shadow-card: 0 4px 18px -2px rgba(17, 24, 39, 0.06), 0 1px 4px rgba(17, 24, 39, 0.04);
+  --shadow-float: 0 10px 28px -4px rgba(17, 24, 39, 0.12), 0 2px 6px rgba(17, 24, 39, 0.06);
+  --shadow-sheet: 0 -10px 36px rgba(17, 24, 39, 0.18);
+  --shadow-phone: 0 24px 64px -12px rgba(17, 24, 39, 0.24), 0 0 0 1px rgba(17, 24, 39, 0.08);
+}
+
+html,
+body {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--text-primary);
+  background-color: var(--surface-subtle);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: contain;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft Elevation utilities matching Figma Effect Styles */
+.card-soft {
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-card);
+}
+
+.float-soft {
+  box-shadow: var(--shadow-float);
+}
+
+.sheet-soft {
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-sheet);
+}
+
+/* Diagonal maintenance hatch matching Figma ParkingSlotTopDown (Maintenance) */
+.hatch-maintenance {
+  background-color: #f8fafc;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 8px,
+    rgba(148, 163, 184, 0.16) 8px,
+    rgba(148, 163, 184, 0.16) 10px
+  );
+}
+
+/* Mobile-native interactive press feedback (Emil / Apple craft) */
+.pressable {
+  touch-action: manipulation;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease;
+}
+.pressable:active {
+  transform: scale(0.975);
+}
+
+/* Custom thin scrollbars inside phone frames */
+.phone-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.phone-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes scanBeam {
+  0%, 100% { transform: translateY(-48px); }
+  50% { transform: translateY(48px); }
+}
+.animate-scan-beam {
+  animation: scanBeam 2.4s ease-in-out infinite;
+}
+
+@keyframes routeDashFlow {
+  from { stroke-dashoffset: 32; }
+  to { stroke-dashoffset: 0; }
+}
+.wayfinding-route-flow {
+  animation: routeDashFlow 1.15s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-scan-beam,
+  .wayfinding-route-flow {
+    animation: none;
+  }
+  .pressable {
+    transition: none;
+  }
+}
+
+
+/* ============================================================================
+   Chuyển động, bề mặt trình duyệt, thành phần dùng chung
+   ============================================================================ */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --accent: #fbd449;
+  --nav-dark: #18202c;
+  --nav-dark-hover: #212936;
+  --line: #e5e7eb;
+}
+
+::selection {
+  background: rgba(251, 212, 73, 0.55);
+  color: #111827;
+}
+:focus-visible {
+  outline: 2px solid #18202c;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.on-dark :focus-visible,
+.nav-dark :focus-visible {
+  outline-color: #fbd449;
+}
+input,
+textarea {
+  caret-color: #18202c;
+}
+.tnum,
+table,
+.font-mono-code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbar mảnh cho vùng nội dung web */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #d1d5db transparent;
+}
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Bottom sheet: nền mờ fade-in, sheet trượt từ dưới lên */
+@keyframes sheetBackdropIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheetBackdropOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes sheetDown { from { transform: translateY(0); } to { transform: translateY(100%); } }
+@keyframes modalIn { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes modalOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(8px) scale(0.99); } }
+.sheet-backdrop { animation: sheetBackdropIn 260ms var(--ease-out) both; }
+.sheet-backdrop[data-closing='true'] { animation: sheetBackdropOut 200ms ease-in both; }
+.sheet-panel { animation: sheetUp 380ms var(--ease-out) both; will-change: transform; }
+.sheet-panel[data-closing='true'] { animation: sheetDown 240ms cubic-bezier(0.4, 0, 1, 1) both; }
+@media (min-width: 640px) {
+  .sheet-wide .sheet-panel { animation: modalIn 280ms var(--ease-out) both; }
+  .sheet-wide .sheet-panel[data-closing='true'] { animation: modalOut 180ms ease-in both; }
+}
+
+/* Toast */
+@keyframes toastIn { from { opacity: 0; transform: translateY(-10px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes toastOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px); } }
+.toast-in { animation: toastIn 320ms var(--ease-out) both; }
+.toast-out { animation: toastOut 200ms ease-in both; }
+
+/* Chuyển view nhẹ */
+@keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.view-in { animation: viewIn 280ms var(--ease-out) both; }
+
+/* Thanh tỷ lệ: chiều rộng chạy mượt theo dữ liệu */
+.bar-fill { transition: width 700ms var(--ease-out), background-color 300ms ease; }
+
+/* Segmented tabs: nút trượt */
+.seg-thumb { transition: transform 260ms var(--ease-out), width 260ms var(--ease-out); }
+
+/* Nút web: hover/active */
+.btn-press {
+  touch-action: manipulation;
+  transition: transform 140ms var(--ease-out), background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.btn-press:active { transform: scale(0.97); }
+@media (hover: none) { .hover-only:hover { background: inherit; } }
+
+/* Hàng điều hướng sidebar */
+.nav-item { transition: background-color 160ms ease, color 160ms ease; }
+
+/* Chấm trạng thái nhấp nháy nhẹ cho cảnh báo khẩn */
+@keyframes softPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+.pulse-dot { animation: softPulse 1.8s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-backdrop, .sheet-panel, .toast-in, .toast-out, .view-in, .pulse-dot,
+  .sheet-wide .sheet-panel { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+  .bar-fill, .seg-thumb, .btn-press, .nav-item { transition: none !important; }
+  .btn-press:active { transform: none; }
+}
