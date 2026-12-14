@@ -40,6 +40,7 @@ import {
   apiRequest,
   computeElapsedSec,
   formatCountdownSec,
+  formatDateTimeVi,
   formatDurationHms,
   formatTimeHm,
   formatVnd,
@@ -74,6 +75,7 @@ interface CustomerDashboard {
     MaDatCho: string;
     GioDuKienDen: string;
     ThoiDiemHetHan: string;
+    ThoiLuongDuKienGio?: number | null;
     TrangThaiDatCho: string;
     MaPhuongTien: string;
     BienSoXe: string;
@@ -278,11 +280,14 @@ export function MobilePortal({
   const [payMethod, setPayMethod] = useState<
     'VIETQR' | 'VI_DIEN_TU' | 'THE_NGAN_HANG' | 'KIOSK'
   >('VIETQR');
+  const [payPlan, setPayPlan] = useState<'BOOKED_PACKAGE' | 'ACTUAL'>('BOOKED_PACKAGE');
   const [paymentReq, setPaymentReq] = useState<{
     MaYeuCau: string;
     SoTienYeuCau: number;
     MaLuotGui: string;
     expiresLeft: number;
+    payMode?: 'BOOKED_PACKAGE' | 'ACTUAL';
+    bookedDurationHours?: number | null;
   } | null>(null);
   const [paidResult, setPaidResult] = useState<{
     session: EnrichedSession;
@@ -462,6 +467,18 @@ export function MobilePortal({
       dashboard.activeSessions[0]
     );
   }, [dashboard, activeSessionId]);
+
+  const hasPrepaidPackageOption = Boolean(
+    selectedSession?.prepaidPackage &&
+      !selectedSession.prepaidPackage.isPrepaidComplete &&
+      selectedSession.prepaidPackage.dueAmount > 0
+  );
+
+  useEffect(() => {
+    if (view === 'payMethod') {
+      setPayPlan(hasPrepaidPackageOption ? 'BOOKED_PACKAGE' : 'ACTUAL');
+    }
+  }, [view, selectedSession?.MaLuotGui, hasPrepaidPackageOption]);
 
   const effectivePaidResult = useMemo(() => {
     if (paidResult) return paidResult;
@@ -770,20 +787,29 @@ export function MobilePortal({
     }
     setPayBusy(true);
     try {
+      const effectiveMode = hasPrepaidPackageOption ? payPlan : 'ACTUAL';
       const res = await apiRequest<{
         MaYeuCau: string;
         SoTienYeuCau: number;
         MaLuotGui: string;
         expiresInSeconds: number;
+        payMode?: 'BOOKED_PACKAGE' | 'ACTUAL';
+        bookedDurationHours?: number | null;
       }>('/api/payments/request', {
         method: 'POST',
-        body: { maLuotGui: selectedSession.MaLuotGui, phuongThuc: payMethod },
+        body: {
+          maLuotGui: selectedSession.MaLuotGui,
+          phuongThuc: payMethod,
+          payMode: effectiveMode,
+        },
       });
       setPaymentReq({
         MaYeuCau: res.MaYeuCau,
         SoTienYeuCau: res.SoTienYeuCau,
         MaLuotGui: res.MaLuotGui,
         expiresLeft: res.expiresInSeconds,
+        payMode: res.payMode ?? effectiveMode,
+        bookedDurationHours: res.bookedDurationHours ?? null,
       });
       goView('payQr');
     } catch (err: any) {
@@ -809,7 +835,16 @@ export function MobilePortal({
       if (accountId) await loadDashboard(accountId);
       onActionDone();
       goView('ticket');
-      showNotice('ok', 'Thanh toán thành công · Quyền ra bãi 15 phút đã kích hoạt!');
+      if (res.session.prepaidPackage?.isPrepaidComplete) {
+        showNotice(
+          'ok',
+          `Thanh toán thành công gói ${res.session.prepaidPackage.durationHours} giờ · Đỗ đến ${formatTimeHm(
+            res.session.prepaidPackage.parkUntil
+          )} (+15 phút ra cổng)!`
+        );
+      } else {
+        showNotice('ok', 'Thanh toán thành công · Quyền ra bãi 15 phút đã kích hoạt!');
+      }
     } catch (err: any) {
       showNotice('err', err?.message || 'Không thể xác nhận thanh toán.');
     } finally {
@@ -2085,6 +2120,42 @@ export function MobilePortal({
               {/* Chi tiết phí & Hành động */}
               <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-white p-4">
                 <div className="text-[13px] font-bold text-[#111827]">Chi tiết phí tạm tính</div>
+
+                {selectedSession.prepaidPackage && (
+                  selectedSession.prepaidPackage.isPrepaidComplete && selectedSession.exitPassValid ? (
+                    <div className="rounded-xl border border-[#86EFAC] bg-[#F0FDF4] px-3.5 py-2.5 text-[12px] text-[#166534]">
+                      <div className="font-bold">
+                        Đã thanh toán trọn gói {selectedSession.prepaidPackage.durationHours} giờ đặt trước
+                      </div>
+                      <div className="mt-0.5 text-[#15803D]">
+                        Bạn có quyền đỗ đến{' '}
+                        <strong className="font-mono-code font-bold">
+                          {formatTimeHm(selectedSession.prepaidPackage.parkUntil)}
+                        </strong>{' '}
+                        (+15 phút ra cổng miễn phí trước{' '}
+                        <strong className="font-mono-code font-bold">
+                          {formatTimeHm(selectedSession.prepaidPackage.exitDeadline)}
+                        </strong>
+                        ).
+                      </div>
+                    </div>
+                  ) : !selectedSession.prepaidPackage.isPrepaidComplete ? (
+                    <div className="rounded-xl border border-[#FBD449] bg-[#FEF9E7] px-3.5 py-2.5 text-[12px] text-[#92400E]">
+                      <div className="font-bold">
+                        Đặt trước gói {selectedSession.prepaidPackage.durationHours} giờ (
+                        {formatVnd(selectedSession.prepaidPackage.totalFee)})
+                      </div>
+                      <div className="mt-0.5">
+                        Bạn có thể thanh toán trọn gói {selectedSession.prepaidPackage.durationHours} giờ để yên tâm đỗ hết giờ (đến{' '}
+                        <strong className="font-mono-code font-bold text-[#111827]">
+                          {formatTimeHm(selectedSession.prepaidPackage.parkUntil)}
+                        </strong>
+                        ) rồi mới lấy xe ra bãi.
+                      </div>
+                    </div>
+                  ) : null
+                )}
+
                 <div className="space-y-2 text-[13px]">
                   <div className="flex justify-between">
                     <span className="text-[#6B7280]">Khối giờ đầu</span>
@@ -2221,16 +2292,88 @@ export function MobilePortal({
                 <span className="w-10" />
               </div>
 
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[#FAFAFB] p-4 text-center">
-                <div className="text-[12px] text-[#6B7280]">Tổng phí cần thanh toán</div>
-                <div className="mt-1 font-mono-code text-[32px] font-bold leading-tight text-[#000000] tabular-nums">
-                  {formatVnd(selectedSession.fee.dueAmount)}
-                </div>
-                <div className="mt-1 font-mono-code text-[11.5px] font-normal text-[#6B7280]">
-                  {selectedSession.BienSoXeThucTe} · Ô {selectedSession.MaODo} ·{' '}
-                  {selectedSession.durationText}
-                </div>
-              </div>
+              {(() => {
+                const effectivePayAmount =
+                  hasPrepaidPackageOption && payPlan === 'BOOKED_PACKAGE'
+                    ? selectedSession.prepaidPackage!.dueAmount
+                    : selectedSession.fee.dueAmount;
+                return (
+                  <>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[#FAFAFB] p-4 text-center">
+                      <div className="text-[12px] text-[#6B7280]">
+                        {hasPrepaidPackageOption && payPlan === 'BOOKED_PACKAGE'
+                          ? `Tổng phí trọn gói ${selectedSession.prepaidPackage!.durationHours} giờ đặt trước`
+                          : 'Tổng phí cần thanh toán'}
+                      </div>
+                      <div className="mt-1 font-mono-code text-[32px] font-bold leading-tight text-[#000000] tabular-nums">
+                        {formatVnd(effectivePayAmount)}
+                      </div>
+                      <div className="mt-1 font-mono-code text-[11.5px] font-normal text-[#6B7280]">
+                        {selectedSession.BienSoXeThucTe} · Ô {selectedSession.MaODo} ·{' '}
+                        {hasPrepaidPackageOption && payPlan === 'BOOKED_PACKAGE'
+                          ? `Đỗ đến ${formatTimeHm(selectedSession.prepaidPackage!.parkUntil)} (+15p ra cổng)`
+                          : selectedSession.durationText}
+                      </div>
+                    </div>
+
+                    {hasPrepaidPackageOption && selectedSession.prepaidPackage && (
+                      <div className="space-y-2">
+                        <div className="text-[12px] font-bold uppercase tracking-[0.06em] text-[#6B7280]">
+                          Chọn gói thanh toán
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={() => setPayPlan('BOOKED_PACKAGE')}
+                            className={`pressable cursor-pointer rounded-2xl p-3 text-left transition-colors ${
+                              payPlan === 'BOOKED_PACKAGE'
+                                ? 'border-[1.5px] border-[#18202C] bg-[#FEF9E7]'
+                                : 'border border-[#E5E7EB] bg-white hover:bg-[#FAFAFB]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[13px] font-bold text-[#111827]">
+                                Trọn gói {selectedSession.prepaidPackage.durationHours} giờ
+                              </span>
+                              <span className="rounded-md bg-[#FBD449] px-1.5 py-0.5 text-[10px] font-bold text-[#111827]">
+                                Khuyên dùng
+                              </span>
+                            </div>
+                            <div className="mt-1 font-mono-code text-[16px] font-bold text-[#111827] tabular-nums">
+                              {formatVnd(selectedSession.prepaidPackage.dueAmount)}
+                            </div>
+                            <div className="mt-0.5 text-[11.5px] text-[#4B5563]">
+                              Đỗ đến {formatTimeHm(selectedSession.prepaidPackage.parkUntil)} + 15 phút ra cổng
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setPayPlan('ACTUAL')}
+                            className={`pressable cursor-pointer rounded-2xl p-3 text-left transition-colors ${
+                              payPlan === 'ACTUAL'
+                                ? 'border-[1.5px] border-[#18202C] bg-[#FEF9E7]'
+                                : 'border border-[#E5E7EB] bg-white hover:bg-[#FAFAFB]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[13px] font-bold text-[#111827]">
+                                Thanh toán để ra ngay
+                              </span>
+                            </div>
+                            <div className="mt-1 font-mono-code text-[16px] font-bold text-[#111827] tabular-nums">
+                              {formatVnd(selectedSession.fee.dueAmount)}
+                            </div>
+                            <div className="mt-0.5 text-[11.5px] text-[#4B5563]">
+                              Tính theo thời gian đã đỗ · Ra bãi trong 15 phút
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               <div className="space-y-2">
                 {[
@@ -2388,6 +2531,14 @@ export function MobilePortal({
                       {selectedSession.MaLuotGui} · {selectedSession.BienSoXeThucTe}
                     </span>
                   </div>
+                  {paymentReq.payMode === 'BOOKED_PACKAGE' && paymentReq.bookedDurationHours && (
+                    <div className="flex justify-between">
+                      <span className="text-[#6B7280]">Gói thanh toán</span>
+                      <span className="font-semibold text-[#15803D]">
+                        Trọn gói {paymentReq.bookedDurationHours} giờ (+15p ra cổng)
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2477,24 +2628,33 @@ export function MobilePortal({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl border border-[#86EFAC] bg-[#DCFCE7] px-4 py-3">
-                <div>
-                  <div className="text-[12.5px] font-bold text-[#15803D]">
-                    Quyền ra bãi còn hiệu lực
+              {(() => {
+                const liveTicketLeft = Math.max(
+                  0,
+                  (effectivePaidResult.session.exitPassRemainingSec || 900) - liveTickSec
+                );
+                const pkg = effectivePaidResult.session.prepaidPackage;
+                const isPkgBanner = Boolean(pkg?.isPrepaidComplete && liveTicketLeft > 900);
+                return (
+                  <div className="flex items-center justify-between rounded-2xl border border-[#86EFAC] bg-[#DCFCE7] px-4 py-3">
+                    <div>
+                      <div className="text-[12.5px] font-bold text-[#15803D]">
+                        {isPkgBanner && pkg
+                          ? `Đã thanh toán gói ${pkg.durationHours} giờ`
+                          : 'Quyền ra bãi còn hiệu lực'}
+                      </div>
+                      <div className="text-[11.5px] text-[#15803D]/90">
+                        {isPkgBanner && pkg
+                          ? `Đỗ đến ${formatTimeHm(pkg.parkUntil)} · Ra Làn 1 trước ${formatTimeHm(pkg.exitDeadline)}`
+                          : 'Làn 1 tự động · Không cần quét QR'}
+                      </div>
+                    </div>
+                    <span className="font-mono-code text-[20px] font-bold text-[#15803D] tabular-nums">
+                      {formatCountdownSec(liveTicketLeft)}
+                    </span>
                   </div>
-                  <div className="text-[11.5px] text-[#15803D]/90">
-                    Làn 1 tự động · Không cần quét QR
-                  </div>
-                </div>
-                <span className="font-mono-code text-[20px] font-bold text-[#15803D] tabular-nums">
-                  {formatCountdownSec(
-                    Math.max(
-                      0,
-                      (effectivePaidResult.session.exitPassRemainingSec || 900) - liveTickSec
-                    )
-                  )}
-                </span>
-              </div>
+                );
+              })()}
 
               <div className="space-y-3.5 rounded-[22px] border border-[var(--border-subtle)] bg-white p-4">
                 <div className="flex items-center justify-between">
@@ -2724,9 +2884,21 @@ export function MobilePortal({
                                   </span>
                                 </div>
 
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAFAFB] px-3 py-2 text-[11.5px] text-[#4B5563]">
+                                  <span>
+                                    Dự kiến đến:{' '}
+                                    <strong className="font-mono-code font-semibold text-[#111827]">
+                                      {formatDateTimeVi(resv.GioDuKienDen)}
+                                    </strong>
+                                  </span>
+                                  <span className="rounded-md bg-[#FEF9E7] px-2 py-0.5 font-semibold text-[#92400E]">
+                                    Gói dự kiến {resv.ThoiLuongDuKienGio ?? 2} giờ
+                                  </span>
+                                </div>
+
                                 <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                                   <span className="text-[11.5px] text-[#6B7280]">
-                                    Muốn đổi ô cần hủy đặt lại
+                                    Đến sớm cổng sẽ tự kích hoạt hoặc xếp ô trống thay thế
                                   </span>
                                   <button
                                     type="button"

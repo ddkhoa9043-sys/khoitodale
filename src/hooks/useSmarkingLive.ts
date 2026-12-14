@@ -66,6 +66,15 @@ export interface EnrichedSession {
   } | null;
   exitPassValid: boolean;
   exitPassRemainingSec: number;
+  bookedDurationHours?: number | null;
+  prepaidPackage?: {
+    durationHours: number;
+    totalFee: number;
+    dueAmount: number;
+    parkUntil: string;
+    exitDeadline: string;
+    isPrepaidComplete: boolean;
+  } | null;
   activeQr: {
     MaVeQR: string;
     MaQRBaoMat: string;

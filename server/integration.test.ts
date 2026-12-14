@@ -665,7 +665,213 @@ async function runTests() {
       delete process.env.REQUIRE_SIM_AUTH;
     }
 
-    console.log('✅ ALL 24 SMARKING FULL-STACK + 17-TABLE ERD INTEGRATION TESTS PASSED!');
+    // 25. Prepaid booked duration package (e.g. 6 hours) vs 15-minute exit pass
+    {
+      setDemoOffsetMinutes(0);
+      const ov25 = await api(baseUrl, 'GET', '/api/overview');
+      const freeSlot25 = ov25.data.slots.find(
+        (s: { TrangThaiODo: string; ChoPhepCapPhat: number }) =>
+          s.TrangThaiODo === 'TRONG' && s.ChoPhepCapPhat === 1
+      );
+      assert.ok(freeSlot25, 'Need a free slot for test #25');
+
+      const now25 = new Date(String(ov25.data.now).replace(' ', 'T'));
+      const resv6h = await api(baseUrl, 'POST', '/api/reservations', {
+        maTK: 'TK-001',
+        maPhuongTien: 'PT-001',
+        maODo: freeSlot25.MaODo,
+        expectedArrival: toLocalIsoMinute(new Date(now25.getTime() + 5 * 60_000)),
+        expectedDurationHours: 6,
+      });
+      assert.equal(resv6h.status, 201, '6-hour reservation must succeed');
+      assert.equal(resv6h.data.expectedDurationHours, 6);
+
+      const entry6h = await api(baseUrl, 'POST', '/api/gate/entry/confirm', {
+        bienSo: '51G-889.24',
+        maNV: 'NV02',
+      });
+      assert.equal(entry6h.status, 201);
+      const sess6hId = entry6h.data.session.MaLuotGui as string;
+      assert.equal(entry6h.data.session.bookedDurationHours, 6);
+      assert.equal(entry6h.data.session.prepaidPackage.totalFee, 90000);
+      assert.equal(entry6h.data.session.prepaidPackage.isPrepaidComplete, false);
+
+      // Pay full 6-hour package right away
+      const payReq6h = await api(baseUrl, 'POST', '/api/payments/request', {
+        maLuotGui: sess6hId,
+        phuongThuc: 'VIETQR',
+        payMode: 'BOOKED_PACKAGE',
+      });
+      assert.equal(payReq6h.status, 201);
+      assert.equal(payReq6h.data.payMode, 'BOOKED_PACKAGE');
+      assert.equal(payReq6h.data.SoTienYeuCau, 90000, '6h booked package must charge 90,000đ');
+
+      const payConfirm6h = await api(
+        baseUrl,
+        'POST',
+        `/api/payments/${payReq6h.data.MaYeuCau}/confirm`,
+        { channel: 'WEB' }
+      );
+      assert.equal(payConfirm6h.status, 200);
+      assert.equal(payConfirm6h.data.grantedPackageHours, 6);
+      assert.equal(payConfirm6h.data.session.prepaidPackage.isPrepaidComplete, true);
+      assert.equal(payConfirm6h.data.session.fee.dueAmount, 0);
+      assert.ok(
+        payConfirm6h.data.session.exitPassRemainingSec >= 360 * 60,
+        'Prepaid 6h package must grant at least 6h (+15m grace) before expiry'
+      );
+
+      // Fast-forward +3 hours (180 min): still valid, dueAmount = 0
+      setDemoOffsetMinutes(180);
+      const ov3h = await api(baseUrl, 'GET', '/api/overview');
+      const sessAt3h = ov3h.data.activeSessions.find((s: { MaLuotGui: string }) => s.MaLuotGui === sess6hId);
+      assert.ok(sessAt3h, 'Session must remain active after 3h');
+      assert.equal(sessAt3h.exitPassValid, true);
+      assert.equal(sessAt3h.fee.dueAmount, 0);
+
+      // Fast-forward to +6h10m (370 min): inside 15-min exit grace window -> still 0đ & Lane 1 allowed!
+      setDemoOffsetMinutes(370);
+      const lane1Grace = await api(baseUrl, 'POST', '/api/gate/exit/lane1', {
+        bienSo: '51G-889.24',
+        executeOpen: false,
+      });
+      assert.equal(lane1Grace.status, 200);
+      assert.equal(lane1Grace.data.allowed, true, 'Within 6h + 15m grace window, Lane 1 must allow exit');
+      assert.equal(lane1Grace.data.session.fee.dueAmount, 0);
+
+      // Fast-forward to +6h25m (385 min): past 6h15m -> exit pass expired & overtime fee charged!
+      setDemoOffsetMinutes(385);
+      const lane1Over = await api(baseUrl, 'POST', '/api/gate/exit/lane1', {
+        bienSo: '51G-889.24',
+        executeOpen: false,
+      });
+      assert.equal(lane1Over.status, 200);
+      assert.equal(lane1Over.data.allowed, false, 'Past 6h15m, Lane 1 must deny and route to Lane 2');
+      assert.ok(lane1Over.data.session.fee.dueAmount > 0, 'Overtime beyond 6h15m must incur additional fee');
+
+      // Cleanly settle & close via Lane 2 and restore clock
+      const settle25 = await api(baseUrl, 'POST', '/api/gate/exit/lane2', {
+        maLuotGui: sess6hId,
+        phuongThuc: 'TIEN_MAT_QUAY',
+        tienKhachDua: 500000,
+        maNV: 'NV02',
+      });
+      assert.equal(settle25.status, 200);
+      setDemoOffsetMinutes(0);
+    }
+
+    // 26. Early arrival handling (e.g. booked for Day 25, arriving early on Day 24)
+    {
+      const ov26 = await api(baseUrl, 'GET', '/api/overview');
+      const freeSlots26 = ov26.data.slots.filter(
+        (s: { TrangThaiODo: string; ChoPhepCapPhat: number }) =>
+          s.TrangThaiODo === 'TRONG' && s.ChoPhepCapPhat === 1
+      );
+      assert.ok(freeSlots26.length >= 2, 'Need at least 2 free slots for test #26');
+      const slotA = freeSlots26[0].MaODo as string;
+      const slotB = freeSlots26[1].MaODo as string;
+      const now26 = new Date(String(ov26.data.now).replace(' ', 'T'));
+      const tomorrowArrival = toLocalIsoMinute(new Date(now26.getTime() + 24 * 3600_000));
+
+      // Case A: Booked bay is free/held -> activate early on the same bay & update account
+      const resvA = await api(baseUrl, 'POST', '/api/reservations', {
+        maTK: 'TK-001',
+        maPhuongTien: 'PT-001',
+        maODo: slotA,
+        expectedArrival: tomorrowArrival,
+        expectedDurationHours: 5,
+      });
+      assert.equal(resvA.status, 201);
+
+      const scanEarlyA = await api(baseUrl, 'POST', '/api/gate/entry/scan', {
+        bienSo: '51G-889.24',
+      });
+      assert.equal(scanEarlyA.status, 200);
+      assert.equal(scanEarlyA.data.status, 'READY');
+      assert.equal(scanEarlyA.data.earlyArrival, true);
+      assert.equal(scanEarlyA.data.reassignedFromSlot, null);
+      assert.equal(scanEarlyA.data.assignedSlot.MaODo, slotA);
+
+      const confirmEarlyA = await api(baseUrl, 'POST', '/api/gate/entry/confirm', {
+        bienSo: '51G-889.24',
+        maNV: 'NV02',
+      });
+      assert.equal(confirmEarlyA.status, 201);
+      assert.equal(confirmEarlyA.data.earlyArrival, true);
+      assert.equal(confirmEarlyA.data.reassignedFromSlot, null);
+      assert.ok(confirmEarlyA.data.originalExpectedArrival, 'Must return originalExpectedArrival for Staff confirmation banner');
+      assert.equal(confirmEarlyA.data.session.MaODo, slotA);
+      assert.equal(confirmEarlyA.data.session.bookedDurationHours, 5);
+
+      const dashA = await api(baseUrl, 'GET', '/api/customer/TK-001/dashboard');
+      const updatedResvA = dashA.data.reservations.find(
+        (r: { MaDatCho: string }) => r.MaDatCho === resvA.data.MaDatCho
+      );
+      assert.equal(updatedResvA.TrangThaiDatCho, 'DA_NHAN_O');
+
+      // Close session A cleanly
+      const settleA = await api(baseUrl, 'POST', '/api/gate/exit/lane2', {
+        maLuotGui: confirmEarlyA.data.session.MaLuotGui,
+        phuongThuc: 'TIEN_MAT_QUAY',
+        tienKhachDua: 500000,
+        maNV: 'NV02',
+      });
+      assert.equal(settleA.status, 200);
+
+      // Case B: Booked bay becomes unavailable (BAO_TRI) -> auto-assign replacement bay & update DAT_CHO
+      const resvB = await api(baseUrl, 'POST', '/api/reservations', {
+        maTK: 'TK-001',
+        maPhuongTien: 'PT-001',
+        maODo: slotB,
+        expectedArrival: tomorrowArrival,
+        expectedDurationHours: 4,
+      });
+      assert.equal(resvB.status, 201);
+
+      db.prepare(`UPDATE O_DO_XE SET TrangThaiODo = 'BAO_TRI', ChoPhepCapPhat = 0 WHERE MaODo = ?`).run(
+        slotB
+      );
+
+      const scanEarlyB = await api(baseUrl, 'POST', '/api/gate/entry/scan', {
+        bienSo: '51G-889.24',
+      });
+      assert.equal(scanEarlyB.status, 200);
+      assert.equal(scanEarlyB.data.status, 'READY');
+      assert.equal(scanEarlyB.data.earlyArrival, true);
+      assert.equal(scanEarlyB.data.reassignedFromSlot, slotB);
+      assert.ok(scanEarlyB.data.assignedSlot.MaODo && scanEarlyB.data.assignedSlot.MaODo !== slotB);
+
+      const confirmEarlyB = await api(baseUrl, 'POST', '/api/gate/entry/confirm', {
+        bienSo: '51G-889.24',
+        maNV: 'NV02',
+      });
+      assert.equal(confirmEarlyB.status, 201);
+      assert.equal(confirmEarlyB.data.earlyArrival, true);
+      assert.equal(confirmEarlyB.data.reassignedFromSlot, slotB);
+      assert.notEqual(confirmEarlyB.data.session.MaODo, slotB);
+
+      const dashB = await api(baseUrl, 'GET', '/api/customer/TK-001/dashboard');
+      const updatedResvB = dashB.data.reservations.find(
+        (r: { MaDatCho: string }) => r.MaDatCho === resvB.data.MaDatCho
+      );
+      assert.equal(updatedResvB.TrangThaiDatCho, 'DA_NHAN_O');
+      assert.equal(
+        updatedResvB.MaODo,
+        confirmEarlyB.data.session.MaODo,
+        'Reservation MaODo in customer account must update to the replacement bay'
+      );
+
+      // Close session B cleanly
+      const settleB = await api(baseUrl, 'POST', '/api/gate/exit/lane2', {
+        maLuotGui: confirmEarlyB.data.session.MaLuotGui,
+        phuongThuc: 'TIEN_MAT_QUAY',
+        tienKhachDua: 500000,
+        maNV: 'NV02',
+      });
+      assert.equal(settleB.status, 200);
+    }
+
+    console.log('✅ ALL 26 SMARKING FULL-STACK + 17-TABLE ERD INTEGRATION TESTS PASSED!');
   } finally {
     setDemoOffsetMinutes(0);
     server.close();

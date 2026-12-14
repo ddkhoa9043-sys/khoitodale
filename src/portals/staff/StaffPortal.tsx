@@ -178,6 +178,9 @@ export function StaffPortal({
     tang: string;
     maLuotGui: string;
     maVeQR?: string;
+    earlyArrival?: boolean;
+    reassignedFromSlot?: string | null;
+    originalExpectedArrival?: string | null;
   } | null>(null);
   const [entryBusy, setEntryBusy] = useState(false);
 
@@ -260,24 +263,35 @@ export function StaffPortal({
     if (!lprPlate.trim()) return;
     setEntryBusy(true);
     try {
-      const res = await apiRequest<{ session: EnrichedSession; issuedQr: any }>(
-        '/api/gate/entry/confirm',
-        {
-          method: 'POST',
-          body: { bienSo: lprPlate.trim(), maNV: staff?.MaNV ?? 'NV02' },
-        }
-      );
+      const res = await apiRequest<{
+        session: EnrichedSession;
+        issuedQr: any;
+        earlyArrival?: boolean;
+        reassignedFromSlot?: string | null;
+        originalExpectedArrival?: string | null;
+      }>('/api/gate/entry/confirm', {
+        method: 'POST',
+        body: { bienSo: lprPlate.trim(), maNV: staff?.MaNV ?? 'NV02' },
+      });
       setLastEntryConfirmed({
         plate: res.session.BienSoXeThucTe,
         maODo: res.session.MaODo,
         tang: res.session.Tang,
         maLuotGui: res.session.MaLuotGui,
         maVeQR: res.issuedQr?.MaVeQR,
+        earlyArrival: res.earlyArrival,
+        reassignedFromSlot: res.reassignedFromSlot,
+        originalExpectedArrival: res.originalExpectedArrival,
       });
       setScanResult(null);
+      const earlyNote = res.reassignedFromSlot
+        ? ` · Khách đến sớm, tự đổi ${res.reassignedFromSlot} → ${res.session.MaODo}`
+        : res.earlyArrival
+          ? ' · Đã kích hoạt sớm lịch đặt'
+          : '';
       notify(
         true,
-        `Đã mở barie cho ${res.session.BienSoXeThucTe} → Ô ${res.session.MaODo} (Gờ: Hạ)${
+        `Đã mở barie cho ${res.session.BienSoXeThucTe} → Ô ${res.session.MaODo} (Gờ: Hạ)${earlyNote}${
           res.issuedQr ? ` · In vé ${res.issuedQr.MaVeQR}` : ''
         }`
       );
@@ -783,29 +797,58 @@ export function StaffPortal({
                       </div>
 
                       {lastEntryConfirmed ? (
-                        <div className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-3 text-[13px] text-[#166534]">
+                        <div className="space-y-1.5 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-3 text-[13px] text-[#166534]">
                           <div className="font-semibold">
                             Đã mở barie &amp; cấp ô {lastEntryConfirmed.maODo} (Gờ: Hạ)
                           </div>
-                          <div className="mt-1 font-mono-code text-[12px] font-medium text-[#15803D]">
+                          <div className="font-mono-code text-[12px] font-medium text-[#15803D]">
                             Xe {lastEntryConfirmed.plate} · Lượt {lastEntryConfirmed.maLuotGui} · Tầng{' '}
                             {lastEntryConfirmed.tang}
                             {lastEntryConfirmed.maVeQR ? ` · Vé ${lastEntryConfirmed.maVeQR}` : ''}
                           </div>
+                          {lastEntryConfirmed.earlyArrival && (
+                            <div className="rounded-md border border-[#FBD449] bg-[#FEF9E7] px-2.5 py-1.5 text-[12px] font-medium text-[#92400E]">
+                              {lastEntryConfirmed.reassignedFromSlot
+                                ? `Khách đến sớm (lịch gốc ${formatDateTimeVi(
+                                    lastEntryConfirmed.originalExpectedArrival
+                                  )}): Đã tự đổi từ ô ${lastEntryConfirmed.reassignedFromSlot} → ${
+                                    lastEntryConfirmed.maODo
+                                  } và cập nhật tài khoản khách.`
+                                : `Khách đến sớm (lịch gốc ${formatDateTimeVi(
+                                    lastEntryConfirmed.originalExpectedArrival
+                                  )}): Đã kích hoạt sớm ô ${
+                                    lastEntryConfirmed.maODo
+                                  } và cập nhật tài khoản khách.`}
+                            </div>
+                          )}
                         </div>
                       ) : scanResult ? (
                         <div
-                          className={`rounded-lg border px-3.5 py-3 text-[13px] ${
+                          className={`space-y-2 rounded-lg border px-3.5 py-3 text-[13px] ${
                             scanResult.status === 'DUPLICATE_ACTIVE'
                               ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]'
-                              : 'border-[#E5E7EB] bg-[#FAFAFB]'
+                              : scanResult.earlyArrival
+                                ? 'border-[#FBD449] bg-[#FEF9E7] text-[#78350F]'
+                                : 'border-[#E5E7EB] bg-[#FAFAFB]'
                           }`}
                         >
+                          {scanResult.earlyArrival && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-md bg-[#18202C] px-2 py-0.5 text-[11px] font-bold text-[#FBD449]">
+                                ĐẾN SỚM SO VỚI LỊCH ĐẶT
+                              </span>
+                              {scanResult.reassignedFromSlot && (
+                                <span className="rounded-md bg-[#F59E0B] px-2 py-0.5 font-mono-code text-[11px] font-bold text-white">
+                                  ĐỔI Ô: {scanResult.reassignedFromSlot} → {scanResult.assignedSlot?.MaODo}
+                                </span>
+                              )}
+                            </div>
+                          )}
                           <div className="font-medium">{scanResult.message}</div>
                           <div className="divide-y divide-[#E5E7EB]">
                             {scanResult.assignedSlot && (
                               <KV
-                                k="Ô dự kiến cấp"
+                                k={scanResult.reassignedFromSlot ? 'Ô thay thế tự bố trí' : 'Ô dự kiến cấp'}
                                 v={`${scanResult.assignedSlot.MaODo} · Tầng ${scanResult.assignedSlot.Tang}`}
                                 mono
                                 strong
@@ -813,6 +856,13 @@ export function StaffPortal({
                             )}
                             {scanResult.reservation && (
                               <KV k="Mã đặt chỗ" v={scanResult.reservation.MaDatCho} mono />
+                            )}
+                            {scanResult.earlyArrival && scanResult.originalExpectedArrival && (
+                              <KV
+                                k="Lịch đặt gốc"
+                                v={formatDateTimeVi(scanResult.originalExpectedArrival)}
+                                mono
+                              />
                             )}
                           </div>
                           {scanResult.needsPaperQr && (
@@ -1824,7 +1874,9 @@ export function StaffPortal({
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="text-[12px] text-[#9CA3AF]">Quyền ra 15 phút còn lại</div>
+                      <div className="text-[12px] text-[#9CA3AF]">
+                        {liveLane1Left > 900 ? 'Thời hạn đỗ & ra cổng còn lại' : 'Quyền ra 15 phút còn lại'}
+                      </div>
                       <div
                         className={`font-mono-code text-[30px] font-bold tabular-nums ${
                           liveLane1Valid ? 'text-[#4ADE80]' : 'text-[#F87171]'
@@ -1841,7 +1893,7 @@ export function StaffPortal({
                 {[
                   ['Khớp biển số với lượt gửi đang hoạt động', lane1Result?.checks?.plateMatched],
                   ['Đã thanh toán đủ', lane1Result?.checks?.paidInFull],
-                  ['Quyền ra bãi 15 phút còn hiệu lực', lane1Result?.checks?.exitPassValid],
+                  ['Quyền ra bãi còn hiệu lực', lane1Result?.checks?.exitPassValid],
                 ].map(([lbl, ok]) => (
                   <div key={String(lbl)} className="flex items-center justify-between py-2.5 text-[13px]">
                     <span className="text-[#111827]">{lbl}</span>

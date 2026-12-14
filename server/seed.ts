@@ -220,11 +220,11 @@ export function seedDemoData(db: DatabaseSync): void {
 
   // 6. DAT_CHO (Lịch đặt trước mẫu: 59A-218.45 đang giữ B1-A05 + 1 lịch cũ đã hủy quá hạn của Minh Tuấn cho tab Lịch sử)
   const insertRes = db.prepare(
-    `INSERT INTO DAT_CHO (MaDatCho, GioDuKienDen, ThoiDiemHetHan, TrangThaiDatCho, ThoiDiemTao, ThoiDiemHuy, MaTK, MaPhuongTien, MaODo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO DAT_CHO (MaDatCho, GioDuKienDen, ThoiDiemHetHan, ThoiLuongDuKienGio, TrangThaiDatCho, ThoiDiemTao, ThoiDiemHuy, MaTK, MaPhuongTien, MaODo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
-  insertRes.run('DC-20261128-091', plusMins(now, 5), plusMins(now, 20), 'GIU_CHO', minusMins(now, 10), null, 'TK-002', 'PT-003', 'B1-A05');
-  insertRes.run('DC-20261122-041', minusMins(now, 8640), minusMins(now, 8625), 'HET_HAN', minusMins(now, 8670), minusMins(now, 8625), 'TK-001', 'PT-001', 'B1-A02');
+  insertRes.run('DC-20261128-091', plusMins(now, 5), plusMins(now, 20), 2, 'GIU_CHO', minusMins(now, 10), null, 'TK-002', 'PT-003', 'B1-A05');
+  insertRes.run('DC-20261122-041', minusMins(now, 8640), minusMins(now, 8625), 2, 'HET_HAN', minusMins(now, 8670), minusMins(now, 8625), 'TK-001', 'PT-001', 'B1-A02');
 
   // 7. LUOT_GUI_XE (Các lượt đang hoạt động + lịch sử đã hoàn tất)
   const insertSess = db.prepare(

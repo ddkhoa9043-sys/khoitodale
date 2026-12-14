@@ -149,8 +149,51 @@ export function createApp(customDb?: DatabaseSync) {
       }
     }
 
+    const bookedRes = row.MaDatCho
+      ? (db
+          .prepare(`SELECT ThoiLuongDuKienGio FROM DAT_CHO WHERE MaDatCho = ?`)
+          .get(String(row.MaDatCho)) as { ThoiLuongDuKienGio: number | null } | undefined)
+      : undefined;
+    const bookedDurationHours =
+      bookedRes?.ThoiLuongDuKienGio && Number(bookedRes.ThoiLuongDuKienGio) > 0
+        ? Number(bookedRes.ThoiLuongDuKienGio)
+        : null;
+
+    let prepaidPackage: {
+      durationHours: number;
+      totalFee: number;
+      dueAmount: number;
+      parkUntil: string;
+      exitDeadline: string;
+      isPrepaidComplete: boolean;
+    } | null = null;
+
+    if (bookedDurationHours !== null) {
+      const startDate = parseSqlDateTime(String(row.GioVao ?? row.ThoiDiemTao)) ?? getNow();
+      const parkUntilDate = new Date(startDate.getTime() + bookedDurationHours * 3600_000);
+      const exitDeadlineDate = new Date(parkUntilDate.getTime() + 15 * 60_000);
+      const pkgCalc = calculateFeeForDuration(db, bookedDurationHours * 60);
+      const pkgTotal = Math.max(pkgCalc.totalFee, fee.totalFee);
+      const pkgDue = Math.max(0, pkgTotal - fee.paidAmount);
+      prepaidPackage = {
+        durationHours: bookedDurationHours,
+        totalFee: pkgTotal,
+        dueAmount: pkgDue,
+        parkUntil: toSqlDateTime(parkUntilDate),
+        exitDeadline: toSqlDateTime(exitDeadlineDate),
+        isPrepaidComplete: fee.paidAmount >= pkgCalc.totalFee,
+      };
+    }
+
+    // Nếu đã trả trọn gói đặt trước (VD 6 giờ) và vẫn đang trong hạn quyền ra (gói 6 giờ + 15p ân hạn),
+    // không tính phát sinh giờ mới trong khoảng 15 phút ân hạn ra cổng.
+    const effectiveFee =
+      exitPassValid && prepaidPackage?.isPrepaidComplete
+        ? { ...fee, dueAmount: 0 }
+        : fee;
+
     const over10MinWaiting =
-      row.TrangThaiLuotGui === 'CHO_VAO_O' && fee.durationMinutes >= 10;
+      row.TrangThaiLuotGui === 'CHO_VAO_O' && effectiveFee.durationMinutes >= 10;
 
     return {
       MaLuotGui: maLuotGui,
@@ -169,8 +212,10 @@ export function createApp(customDb?: DatabaseSync) {
       KhuVuc: String(slot?.KhuVuc ?? 'Khu A'),
       LoaiODo: String(slot?.LoaiODo ?? 'TIEU_CHUAN'),
       TrangThaiGoChan: barrier?.TrangThaiThietBi ?? 'GO_HA',
-      fee,
-      durationText: formatDurationVi(fee.durationMinutes),
+      fee: effectiveFee,
+      durationText: formatDurationVi(effectiveFee.durationMinutes),
+      bookedDurationHours,
+      prepaidPackage,
       exitPass: exitPass ?? null,
       exitPassValid,
       exitPassRemainingSec,
@@ -194,6 +239,35 @@ export function createApp(customDb?: DatabaseSync) {
          LIMIT 1`
       )
       .get() as { MaODo: string; Tang: string; KhuVuc: string } | undefined;
+  }
+
+  function pickReplacementSlot(
+    preferredTang: string,
+    preferredLoai: string
+  ): { MaODo: string; Tang: string; KhuVuc: string } | undefined {
+    return db
+      .prepare(
+        `SELECT o.MaODo, o.Tang, o.KhuVuc
+         FROM O_DO_XE o
+         WHERE o.TrangThaiODo = 'TRONG'
+           AND o.ChoPhepCapPhat = 1
+           AND NOT EXISTS (
+             SELECT 1 FROM THIET_BI t
+             WHERE t.MaODo = o.MaODo AND t.TrangThaiThietBi IN ('LOI_TIN_HIEU', 'BAO_TRI', 'KET_GIAY')
+           )
+         ORDER BY
+           CASE
+             WHEN o.Tang = ? AND o.LoaiODo = ? THEN 0
+             WHEN o.Tang = ? THEN 1
+             ELSE 2
+           END,
+           o.Tang ASC,
+           o.MaODo ASC
+         LIMIT 1`
+      )
+      .get(preferredTang, preferredLoai, preferredTang) as
+      | { MaODo: string; Tang: string; KhuVuc: string }
+      | undefined;
   }
 
   function pickWorkingPrinter(): { MaThietBi: string; isBackup: boolean } | null {
@@ -1089,9 +1163,18 @@ export function createApp(customDb?: DatabaseSync) {
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare(
-        `INSERT INTO DAT_CHO (MaDatCho, GioDuKienDen, ThoiDiemHetHan, TrangThaiDatCho, ThoiDiemTao, ThoiDiemHuy, MaTK, MaPhuongTien, MaODo)
-         VALUES (?, ?, ?, 'GIU_CHO', ?, NULL, ?, ?, ?)`
-      ).run(maDatCho, toSqlDateTime(expectedArrival), toSqlDateTime(expiresAt), toSqlDateTime(now), maTK, maPhuongTien, maODo);
+        `INSERT INTO DAT_CHO (MaDatCho, GioDuKienDen, ThoiDiemHetHan, ThoiLuongDuKienGio, TrangThaiDatCho, ThoiDiemTao, ThoiDiemHuy, MaTK, MaPhuongTien, MaODo)
+         VALUES (?, ?, ?, ?, 'GIU_CHO', ?, NULL, ?, ?, ?)`
+      ).run(
+        maDatCho,
+        toSqlDateTime(expectedArrival),
+        toSqlDateTime(expiresAt),
+        Math.round(expectedDurationHours),
+        toSqlDateTime(now),
+        maTK,
+        maPhuongTien,
+        maODo
+      );
 
       db.prepare(`UPDATE O_DO_XE SET TrangThaiODo = 'GIU_CHO' WHERE MaODo = ?`).run(maODo);
       // Gờ chắn tiếp tục ở trạng thái GO_NANG để giữ chỗ (Bước 1)
@@ -1321,6 +1404,7 @@ export function createApp(customDb?: DatabaseSync) {
     sweepTimeRules(db);
     const maLuotGui = String(req.body.maLuotGui ?? '').trim();
     const phuongThuc = String(req.body.phuongThuc ?? 'VIETQR').trim();
+    const requestedPayMode = String(req.body.payMode ?? 'ACTUAL').trim().toUpperCase();
 
     const sess = db.prepare(`SELECT * FROM LUOT_GUI_XE WHERE MaLuotGui = ?`).get(maLuotGui) as
       | Record<string, unknown>
@@ -1331,7 +1415,24 @@ export function createApp(customDb?: DatabaseSync) {
     }
 
     const fee = calculateSessionFee(db, maLuotGui);
-    const amount = fee.dueAmount;
+    let amount = fee.dueAmount;
+    let appliedPayMode: 'ACTUAL' | 'BOOKED_PACKAGE' = 'ACTUAL';
+    let bookedDurationHours: number | null = null;
+
+    if (requestedPayMode === 'BOOKED_PACKAGE' && sess.MaDatCho) {
+      const bookedRow = db
+        .prepare(`SELECT ThoiLuongDuKienGio FROM DAT_CHO WHERE MaDatCho = ?`)
+        .get(String(sess.MaDatCho)) as { ThoiLuongDuKienGio: number | null } | undefined;
+      const hrs = Number(bookedRow?.ThoiLuongDuKienGio ?? 0);
+      if (hrs >= 1) {
+        const pkgCalc = calculateFeeForDuration(db, hrs * 60);
+        const targetTotal = Math.max(pkgCalc.totalFee, fee.totalFee);
+        amount = Math.max(0, targetTotal - fee.paidAmount);
+        appliedPayMode = 'BOOKED_PACKAGE';
+        bookedDurationHours = hrs;
+      }
+    }
+
     const now = getNow();
     const expires = new Date(now.getTime() + 5 * 60_000);
     const maYeuCau = makeId('YC');
@@ -1362,6 +1463,8 @@ export function createApp(customDb?: DatabaseSync) {
       ThoiDiemTao: toSqlDateTime(now),
       ThoiDiemHetHan: toSqlDateTime(expires),
       expiresInSeconds: 300,
+      payMode: appliedPayMode,
+      bookedDurationHours,
       fee,
     });
   });
@@ -1423,13 +1526,20 @@ export function createApp(customDb?: DatabaseSync) {
     }
 
     const sess = db.prepare(`SELECT * FROM LUOT_GUI_XE WHERE MaLuotGui = ?`).get(reqRow.MaLuotGui) as
-      | { MaLuotGui: string; MaTK: string | null; BienSoXeThucTe: string; MaODo: string }
+      | {
+          MaLuotGui: string;
+          MaTK: string | null;
+          BienSoXeThucTe: string;
+          MaODo: string;
+          MaDatCho: string | null;
+          GioVao: string | null;
+          ThoiDiemTao: string;
+        }
       | undefined;
     if (!sess) return res.status(404).json({ error: 'Không tìm thấy lượt gửi.' });
 
     const now = getNow();
     const nowStr = toSqlDateTime(now);
-    const exitExpiry = toSqlDateTime(new Date(now.getTime() + 15 * 60_000));
     const maGiaoDich = makeId('GD');
     const bankRef = `VCB-${String(Date.now()).slice(-8)}${Math.floor(10 + Math.random() * 89)}`;
     const maQuyenRa = makeId('QRA');
@@ -1439,6 +1549,37 @@ export function createApp(customDb?: DatabaseSync) {
         : channel === 'KIOSK'
           ? 'VIETQR_KIOSK'
           : 'VIETQR_WEB';
+
+    // Tính thời hạn quyền ra:
+    // - Khách vãng lai / Kiosk / không đặt gói: now + 15 phút
+    // - Khách đặt trước đã trả đủ trọn gói thời lượng (VD 6 giờ): max(now + 15 phút, GioVao + gói giờ + 15 phút ra cổng)
+    let exitExpiryDate = new Date(now.getTime() + 15 * 60_000);
+    let grantedPackageHours: number | null = null;
+    if (sess.MaDatCho) {
+      const bookedRow = db
+        .prepare(`SELECT ThoiLuongDuKienGio FROM DAT_CHO WHERE MaDatCho = ?`)
+        .get(sess.MaDatCho) as { ThoiLuongDuKienGio: number | null } | undefined;
+      const bookedHours = Number(bookedRow?.ThoiLuongDuKienGio ?? 0);
+      if (bookedHours >= 1) {
+        const priorPaidRow = db
+          .prepare(
+            `SELECT COALESCE(SUM(SoTien), 0) AS Paid FROM GIAO_DICH_THANH_TOAN
+             WHERE MaLuotGui = ? AND TrangThaiGiaoDich = 'THANH_CONG'`
+          )
+          .get(reqRow.MaLuotGui) as { Paid: number } | undefined;
+        const totalPaidAfter = Number(priorPaidRow?.Paid ?? 0) + Number(reqRow.SoTienYeuCau);
+        const pkgFee = calculateFeeForDuration(db, bookedHours * 60).totalFee;
+        if (totalPaidAfter >= pkgFee) {
+          const startDate = parseSqlDateTime(sess.GioVao ?? sess.ThoiDiemTao) ?? now;
+          const pkgExitDate = new Date(startDate.getTime() + bookedHours * 3600_000 + 15 * 60_000);
+          if (pkgExitDate.getTime() > exitExpiryDate.getTime()) {
+            exitExpiryDate = pkgExitDate;
+            grantedPackageHours = bookedHours;
+          }
+        }
+      }
+    }
+    const exitExpiry = toSqlDateTime(exitExpiryDate);
 
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -1452,7 +1593,7 @@ export function createApp(customDb?: DatabaseSync) {
 
       db.prepare(`UPDATE LUOT_GUI_XE SET TrangThaiLuotGui = 'DA_THANH_TOAN' WHERE MaLuotGui = ?`).run(reqRow.MaLuotGui);
 
-      // Revoke older expired exit passes & issue fresh 15-min exit pass
+      // Revoke older exit passes & issue fresh exit pass
       db.prepare(`UPDATE QUYEN_RA SET TrangThaiQuyen = 'HET_HAN' WHERE MaLuotGui = ? AND TrangThaiQuyen = 'HIEU_LUC'`).run(
         reqRow.MaLuotGui
       );
@@ -1466,7 +1607,9 @@ export function createApp(customDb?: DatabaseSync) {
         hanhDong: `Thanh toán thành công (${channel})`,
         doiTuongTacDong: 'GIAO_DICH_THANH_TOAN',
         maDoiTuong: maGiaoDich,
-        noiDungChiTiet: `Ghi nhận ${Number(reqRow.SoTienYeuCau).toLocaleString('vi-VN')} đ (${bankRef}) cho lượt ${reqRow.MaLuotGui} · Cấp quyền ra ${maQuyenRa} (15 phút).`,
+        noiDungChiTiet: grantedPackageHours
+          ? `Ghi nhận ${Number(reqRow.SoTienYeuCau).toLocaleString('vi-VN')} đ (${bankRef}) cho lượt ${reqRow.MaLuotGui} · Đã thanh toán gói ${grantedPackageHours} giờ, cấp quyền đỗ & ra cổng ${maQuyenRa} đến ${exitExpiry} (+15 phút ra cổng).`
+          : `Ghi nhận ${Number(reqRow.SoTienYeuCau).toLocaleString('vi-VN')} đ (${bankRef}) cho lượt ${reqRow.MaLuotGui} · Cấp quyền ra ${maQuyenRa} (15 phút).`,
         loaiTacNhan: channel === 'KIOSK' ? 'KIOSK' : 'KHACH_HANG',
         maTK: sess.MaTK,
       });
@@ -1482,6 +1625,7 @@ export function createApp(customDb?: DatabaseSync) {
     broadcast('payment_confirmed', { maLuotGui: reqRow.MaLuotGui, maGiaoDich, maQuyenRa });
     res.json({
       idempotentReplay: false,
+      grantedPackageHours,
       transaction,
       exitPass,
       session: enrichSession(db.prepare(`SELECT * FROM LUOT_GUI_XE WHERE MaLuotGui = ?`).get(reqRow.MaLuotGui) as Record<string, unknown>),
@@ -1529,17 +1673,86 @@ export function createApp(customDb?: DatabaseSync) {
     if (veh) {
       const resv = db
         .prepare(
-          `SELECT d.*, o.Tang, o.KhuVuc, o.TrangThaiODo, o.ChoPhepCapPhat
+          `SELECT d.*, o.Tang, o.KhuVuc, o.LoaiODo, o.TrangThaiODo, o.ChoPhepCapPhat
            FROM DAT_CHO d
            JOIN O_DO_XE o ON o.MaODo = d.MaODo
            WHERE d.MaPhuongTien = ? AND d.TrangThaiDatCho = 'GIU_CHO'
            ORDER BY d.GioDuKienDen ASC LIMIT 1`
         )
         .get(veh.MaPhuongTien) as
-        | { MaDatCho: string; MaODo: string; Tang: string; KhuVuc: string; GioDuKienDen: string; ThoiDiemHetHan: string; ChoPhepCapPhat: number }
+        | {
+            MaDatCho: string;
+            MaODo: string;
+            Tang: string;
+            KhuVuc: string;
+            LoaiODo: string;
+            TrangThaiODo: string;
+            GioDuKienDen: string;
+            ThoiDiemHetHan: string;
+            ThoiLuongDuKienGio: number | null;
+            ChoPhepCapPhat: number;
+          }
         | undefined;
 
-      if (resv && resv.ChoPhepCapPhat === 1) {
+      if (resv) {
+        const expectedDate = parseSqlDateTime(resv.GioDuKienDen);
+        const earlyMinutes = expectedDate
+          ? Math.round((expectedDate.getTime() - getNow().getTime()) / 60_000)
+          : 0;
+        const earlyArrival = earlyMinutes > 30;
+
+        const occupiedByOther = Boolean(
+          db
+            .prepare(
+              `SELECT 1 FROM LUOT_GUI_XE
+               WHERE MaODo = ? AND TrangThaiLuotGui IN ('CHO_VAO_O', 'DANG_DO', 'DA_THANH_TOAN')
+               LIMIT 1`
+            )
+            .get(resv.MaODo)
+        );
+        const originalSlotReady =
+          resv.ChoPhepCapPhat === 1 &&
+          (resv.TrangThaiODo === 'TRONG' || resv.TrangThaiODo === 'GIU_CHO') &&
+          !occupiedByOther;
+
+        if (originalSlotReady) {
+          return res.json({
+            bienSo,
+            status: 'READY',
+            canAutoOpen: true,
+            loaiKhach: 'DAT_TRUOC',
+            customerName: veh.HoTen,
+            maTK: veh.MaTK,
+            maPhuongTien: veh.MaPhuongTien,
+            reservation: resv,
+            earlyArrival,
+            earlyMinutes: earlyArrival ? earlyMinutes : 0,
+            originalExpectedArrival: resv.GioDuKienDen,
+            reassignedFromSlot: null,
+            assignedSlot: { MaODo: resv.MaODo, Tang: resv.Tang, KhuVuc: resv.KhuVuc },
+            needsPaperQr: false,
+            printer: null,
+            message: earlyArrival
+              ? `Khách đến sớm so với lịch đặt (${resv.GioDuKienDen}) · Ô ${resv.MaODo} hiện trống → Kích hoạt sớm lịch ${resv.MaDatCho} tại đúng ô ${resv.MaODo} và tự cập nhật trên tài khoản.`
+              : `Khớp lịch đặt trước ${resv.MaDatCho} → Cấp đúng ô ${resv.MaODo} (Tầng ${resv.Tang}).`,
+          });
+        }
+
+        // Ô đã đặt hiện đang bận / bảo trì (VD khách đến sớm ngày 24) → Tự động bố trí ô trống thay thế!
+        const replacement = pickReplacementSlot(resv.Tang, resv.LoaiODo);
+        if (!replacement) {
+          return res.json({
+            bienSo,
+            status: 'LOT_FULL',
+            canAutoOpen: false,
+            loaiKhach: 'DAT_TRUOC',
+            customerName: veh.HoTen,
+            reservation: resv,
+            earlyArrival,
+            message: `Ô đặt trước ${resv.MaODo} hiện chưa trống/đang bảo trì và bãi đã hết ô trống thay thế. Lịch đặt ${resv.MaDatCho} vẫn được giữ nguyên.`,
+          });
+        }
+
         return res.json({
           bienSo,
           status: 'READY',
@@ -1549,10 +1762,16 @@ export function createApp(customDb?: DatabaseSync) {
           maTK: veh.MaTK,
           maPhuongTien: veh.MaPhuongTien,
           reservation: resv,
-          assignedSlot: { MaODo: resv.MaODo, Tang: resv.Tang, KhuVuc: resv.KhuVuc },
+          earlyArrival,
+          earlyMinutes: earlyArrival ? earlyMinutes : 0,
+          originalExpectedArrival: resv.GioDuKienDen,
+          reassignedFromSlot: resv.MaODo,
+          assignedSlot: replacement,
           needsPaperQr: false,
           printer: null,
-          message: `Khớp lịch đặt trước ${resv.MaDatCho} → Cấp đúng ô ${resv.MaODo} (Tầng ${resv.Tang}).`,
+          message: earlyArrival
+            ? `Khách đến sớm so với lịch (${resv.GioDuKienDen}) · Ô ${resv.MaODo} hiện chưa trống/đang bảo trì → Tự động bố trí thay thế sang ô ${replacement.MaODo} (Tầng ${replacement.Tang}) và cập nhật tài khoản.`
+            : `Ô đặt trước ${resv.MaODo} hiện đang bảo trì/chưa khả dụng → Tự động bố trí thay thế sang ô ${replacement.MaODo} (Tầng ${replacement.Tang}) và cập nhật tài khoản.`,
         });
       }
 
@@ -1638,23 +1857,66 @@ export function createApp(customDb?: DatabaseSync) {
     let maDatCho: string | null = null;
     let maTK: string | null = null;
     let maPhuongTien: string | null = null;
+    let earlyArrival = false;
+    let originalExpectedArrival: string | null = null;
+    let reassignedFromSlot: string | null = null;
 
     if (veh) {
       maTK = veh.MaTK;
       maPhuongTien = veh.MaPhuongTien;
       const resv = db
         .prepare(
-          `SELECT d.MaDatCho, d.MaODo
+          `SELECT d.MaDatCho, d.MaODo, d.GioDuKienDen, o.Tang, o.LoaiODo, o.TrangThaiODo, o.ChoPhepCapPhat
            FROM DAT_CHO d JOIN O_DO_XE o ON o.MaODo = d.MaODo
-           WHERE d.MaPhuongTien = ? AND d.TrangThaiDatCho = 'GIU_CHO' AND o.ChoPhepCapPhat = 1
-           LIMIT 1`
+           WHERE d.MaPhuongTien = ? AND d.TrangThaiDatCho = 'GIU_CHO'
+           ORDER BY d.GioDuKienDen ASC LIMIT 1`
         )
-        .get(veh.MaPhuongTien) as { MaDatCho: string; MaODo: string } | undefined;
+        .get(veh.MaPhuongTien) as
+        | {
+            MaDatCho: string;
+            MaODo: string;
+            GioDuKienDen: string;
+            Tang: string;
+            LoaiODo: string;
+            TrangThaiODo: string;
+            ChoPhepCapPhat: number;
+          }
+        | undefined;
 
       if (resv) {
         loaiKhach = 'DAT_TRUOC';
         maDatCho = resv.MaDatCho;
-        maODo = resv.MaODo;
+        originalExpectedArrival = resv.GioDuKienDen;
+        const expectedDate = parseSqlDateTime(resv.GioDuKienDen);
+        if (expectedDate && expectedDate.getTime() - getNow().getTime() > 30 * 60_000) {
+          earlyArrival = true;
+        }
+        const occupiedByOther = Boolean(
+          db
+            .prepare(
+              `SELECT 1 FROM LUOT_GUI_XE
+               WHERE MaODo = ? AND TrangThaiLuotGui IN ('CHO_VAO_O', 'DANG_DO', 'DA_THANH_TOAN')
+               LIMIT 1`
+            )
+            .get(resv.MaODo)
+        );
+        const originalSlotReady =
+          resv.ChoPhepCapPhat === 1 &&
+          (resv.TrangThaiODo === 'TRONG' || resv.TrangThaiODo === 'GIU_CHO') &&
+          !occupiedByOther;
+
+        if (originalSlotReady) {
+          maODo = resv.MaODo;
+        } else {
+          const replacement = pickReplacementSlot(resv.Tang, resv.LoaiODo);
+          if (!replacement) {
+            return res.status(409).json({
+              error: `Ô ${resv.MaODo} hiện chưa trống và toàn bãi đã hết ô thay thế. Lịch đặt ${resv.MaDatCho} vẫn được giữ nguyên.`,
+            });
+          }
+          reassignedFromSlot = resv.MaODo;
+          maODo = replacement.MaODo;
+        }
       } else {
         loaiKhach = 'CO_TAI_KHOAN';
         const autoSlot = pickAutoSlot();
@@ -1680,7 +1942,15 @@ export function createApp(customDb?: DatabaseSync) {
       ).run(maLuotGui, bienSo, loaiKhach, nowStr, nowStr, maTK, maPhuongTien, maODo, maDatCho);
 
       if (maDatCho) {
-        db.prepare(`UPDATE DAT_CHO SET TrangThaiDatCho = 'DA_NHAN_O' WHERE MaDatCho = ?`).run(maDatCho);
+        if (reassignedFromSlot || earlyArrival) {
+          db.prepare(
+            `UPDATE DAT_CHO
+             SET MaODo = ?, GioDuKienDen = ?, TrangThaiDatCho = 'DA_NHAN_O'
+             WHERE MaDatCho = ?`
+          ).run(maODo, earlyArrival ? nowStr : originalExpectedArrival ?? nowStr, maDatCho);
+        } else {
+          db.prepare(`UPDATE DAT_CHO SET TrangThaiDatCho = 'DA_NHAN_O' WHERE MaDatCho = ?`).run(maDatCho);
+        }
       }
 
       // Ô chuyển sang GIU_CHO (chờ xe vào ô) và HẠ GỜ CHẮN an toàn ngay sau khi qua cổng (Bước 4, FR-23)
@@ -1701,12 +1971,23 @@ export function createApp(customDb?: DatabaseSync) {
         issuedQr = { MaVeQR: maVeQR, MaQRBaoMat: maQRBaoMat, MaThietBi: printer?.MaThietBi ?? null };
       }
 
+      const earlyNote = earlyArrival
+        ? ` Đến sớm so với lịch hẹn (${originalExpectedArrival}) → đã cập nhật lịch & tài khoản.`
+        : '';
+      const reassignNote = reassignedFromSlot
+        ? ` Tự động bố trí ô thay thế từ ${reassignedFromSlot} → ${maODo} do ô cũ chưa trống/bảo trì.`
+        : '';
+
       writeAuditLog(db, {
         loaiSuKien: 'CONG_VAO',
-        hanhDong: 'Mở barie vào bãi & hạ gờ chắn',
+        hanhDong: reassignedFromSlot
+          ? 'Mở barie vào bãi & bố trí ô thay thế tự động'
+          : earlyArrival
+            ? 'Mở barie vào bãi (kích hoạt sớm lịch đặt)'
+            : 'Mở barie vào bãi & hạ gờ chắn',
         doiTuongTacDong: 'LUOT_GUI_XE',
         maDoiTuong: maLuotGui,
-        noiDungChiTiet: `Xe ${bienSo} (${loaiKhach}) vào bãi → Cấp ô ${maODo}, đã hạ gờ chắn.${issuedQr ? ` Phát vé ${issuedQr.MaVeQR} (${issuedQr.MaThietBi}).` : ''}`,
+        noiDungChiTiet: `Xe ${bienSo} (${loaiKhach}) vào bãi → Cấp ô ${maODo}, đã hạ gờ chắn.${earlyNote}${reassignNote}${issuedQr ? ` Phát vé ${issuedQr.MaVeQR} (${issuedQr.MaThietBi}).` : ''}`,
         loaiTacNhan: 'NHAN_VIEN',
         maNV,
         maTK,
@@ -1718,8 +1999,8 @@ export function createApp(customDb?: DatabaseSync) {
     }
 
     const session = enrichSession(db.prepare(`SELECT * FROM LUOT_GUI_XE WHERE MaLuotGui = ?`).get(maLuotGui) as Record<string, unknown>);
-    broadcast('gate_entry_confirmed', { maLuotGui, bienSo, maODo });
-    res.status(201).json({ session, issuedQr });
+    broadcast('gate_entry_confirmed', { maLuotGui, bienSo, maODo, earlyArrival, reassignedFromSlot });
+    res.status(201).json({ session, issuedQr, earlyArrival, reassignedFromSlot, originalExpectedArrival });
   });
 
   // =========================================================================
@@ -2099,7 +2380,7 @@ export function createApp(customDb?: DatabaseSync) {
     if (!allowed) {
       let reason = 'Chưa đủ điều kiện mở barie tự động Làn 1 — Vui lòng điều hướng xe sang Làn 2 (Quầy thu ngân).';
       if (!exitPassValid && enriched.exitPass) {
-        reason = `Quyền ra bãi 15 phút đã hết hạn! Phí bổ sung cần thu thêm tại Làn 2: ${enriched.fee.dueAmount.toLocaleString('vi-VN')} đ.`;
+        reason = `Quyền ra bãi đã hết hạn! Phí bổ sung cần thu thêm tại Làn 2: ${enriched.fee.dueAmount.toLocaleString('vi-VN')} đ.`;
       } else if (!paidInFull) {
         reason = `Lượt gửi chưa thanh toán đủ (còn thiếu ${enriched.fee.dueAmount.toLocaleString('vi-VN')} đ). Hướng dẫn khách thanh toán tại Kiosk hoặc Làn 2.`;
       }

@@ -59,15 +59,16 @@ CREATE TABLE IF NOT EXISTS THIET_BI (
 
 -- 6. DAT_CHO (Đặt chỗ trước trên ứng dụng/website)
 CREATE TABLE IF NOT EXISTS DAT_CHO (
-  MaDatCho        VARCHAR(20) PRIMARY KEY,
-  GioDuKienDen    DATETIME    NOT NULL,
-  ThoiDiemHetHan  DATETIME    NOT NULL,
-  TrangThaiDatCho VARCHAR(20) NOT NULL DEFAULT 'GIU_CHO', -- 'GIU_CHO' | 'DA_NHAN_O' | 'DA_HUY' | 'HET_HAN'
-  ThoiDiemTao     DATETIME    NOT NULL,
-  ThoiDiemHuy     DATETIME    NULL,
-  MaTK            VARCHAR(20) NOT NULL,
-  MaPhuongTien    VARCHAR(20) NOT NULL,
-  MaODo           VARCHAR(20) NOT NULL,
+  MaDatCho            VARCHAR(20) PRIMARY KEY,
+  GioDuKienDen        DATETIME    NOT NULL,
+  ThoiDiemHetHan      DATETIME    NOT NULL,
+  ThoiLuongDuKienGio  INTEGER     NULL DEFAULT 2,
+  TrangThaiDatCho     VARCHAR(20) NOT NULL DEFAULT 'GIU_CHO', -- 'GIU_CHO' | 'DA_NHAN_O' | 'DA_HUY' | 'HET_HAN'
+  ThoiDiemTao         DATETIME    NOT NULL,
+  ThoiDiemHuy         DATETIME    NULL,
+  MaTK                VARCHAR(20) NOT NULL,
+  MaPhuongTien        VARCHAR(20) NOT NULL,
+  MaODo               VARCHAR(20) NOT NULL,
   FOREIGN KEY (MaTK) REFERENCES TAI_KHOAN(MaTK),
   FOREIGN KEY (MaPhuongTien) REFERENCES PHUONG_TIEN_DANG_KI(MaPhuongTien),
   FOREIGN KEY (MaODo) REFERENCES O_DO_XE(MaODo)

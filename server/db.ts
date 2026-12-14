@@ -63,6 +63,13 @@ export function maskLicensePlate(plate: string): string {
   return `${cleaned.slice(0, 3)}***${cleaned.slice(-2)}`;
 }
 
+function ensureSchemaMigrations(db: DatabaseSync): void {
+  const cols = db.prepare(`PRAGMA table_info(DAT_CHO)`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'ThoiLuongDuKienGio')) {
+    db.exec(`ALTER TABLE DAT_CHO ADD COLUMN ThoiLuongDuKienGio INTEGER NULL DEFAULT 2;`);
+  }
+}
+
 export function getDb(customPath?: string): DatabaseSync {
   if (customPath) {
     const dir = path.dirname(customPath);
@@ -71,6 +78,7 @@ export function getDb(customPath?: string): DatabaseSync {
     db.exec('PRAGMA foreign_keys = ON;');
     const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
     db.exec(schema);
+    ensureSchemaMigrations(db);
     return db;
   }
   if (!dbInstance) {
@@ -81,6 +89,7 @@ export function getDb(customPath?: string): DatabaseSync {
     dbInstance.exec('PRAGMA journal_mode = WAL;');
     const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
     dbInstance.exec(schema);
+    ensureSchemaMigrations(dbInstance);
   }
   return dbInstance;
 }

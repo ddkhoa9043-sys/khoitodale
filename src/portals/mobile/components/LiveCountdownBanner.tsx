@@ -132,11 +132,22 @@ export function LiveCountdownBanner({
               )}
               <div className="min-w-0">
                 <div className="truncate text-[12px] font-semibold leading-tight">
-                  Quyền ra Làn 1 ·{' '}
-                  <span className="font-mono-code font-bold">{sess.BienSoXeThucTe}</span>
+                  {sess.prepaidPackage?.isPrepaidComplete && left > 900 ? (
+                    <>
+                      Gói {sess.prepaidPackage.durationHours} giờ ·{' '}
+                      <span className="font-mono-code font-bold">{sess.BienSoXeThucTe}</span>
+                    </>
+                  ) : (
+                    <>
+                      Quyền ra Làn 1 ·{' '}
+                      <span className="font-mono-code font-bold">{sess.BienSoXeThucTe}</span>
+                    </>
+                  )}
                 </div>
                 <div className="mt-0.5 truncate text-[11px] opacity-85">
-                  Ô {sess.MaODo} · Trước {formatTimeHm(sess.exitPass?.ThoiDiemHetHan)}
+                  {sess.prepaidPackage?.isPrepaidComplete && left > 900
+                    ? `Ô ${sess.MaODo} · Đỗ đến ${formatTimeHm(sess.prepaidPackage.parkUntil)} (+15p ra cổng)`
+                    : `Ô ${sess.MaODo} · Trước ${formatTimeHm(sess.exitPass?.ThoiDiemHetHan)}`}
                 </div>
               </div>
             </div>
